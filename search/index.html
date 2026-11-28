@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#142d42"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.json"><link rel="apple-touch-icon" href="../icon-192.png">
+<title>ПромБез — Шпаргалка</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#142d42;font:16px/1.45 system-ui,-apple-system,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#142d42;color:white;padding:calc(10px + env(safe-area-inset-top)) 14px 12px}
+.wrap{max-width:740px;margin:auto}h1{font-size:21px;margin:0 0 9px;line-height:1.2}
+.search{display:flex;gap:8px;align-items:center}input,button,select{font:inherit}input{min-width:0;flex:1;background:#fff;color:#142d42;border:1px solid #dce5eb;border-radius:12px;padding:12px;font-size:17px;width:100%;height:48px}button{cursor:pointer;min-height:44px;border-radius:10px;border:1px solid #dce5eb;background:white;color:#142d42;padding:7px 12px}
+.filters{display:flex;gap:6px;overflow-x:auto;margin-top:8px;scrollbar-width:none}.filters button{min-height:36px;font-size:14px;white-space:nowrap;background:transparent;color:#e4edf3;border-color:#587084}.filters button[aria-pressed=true]{background:#e2f3f5;border-color:#e2f3f5;color:#142d42;font-weight:700}
+main{max-width:740px;margin:auto;padding:12px 12px calc(28px + env(safe-area-inset-bottom))}
+#status{font-size:13px;color:#516779;margin:0 0 9px}
+article{background:white;border:1px solid #dce5eb;border-radius:12px;margin:0 0 9px;padding:12px;overflow-wrap:anywhere}
+.meta{color:#607586;font-size:12px;margin-bottom:5px}
+.question{font-size:15px;line-height:1.4;margin:0 0 10px;font-weight:650}
+.answer{border-left:3px solid #20864b;background:#e8f6ed;color:#14532d;border-radius:0 8px 8px 0;padding:9px 10px;margin-top:5px;font-weight:650;line-height:1.4}
+#more{width:100%;margin-bottom:14px}footer{color:#607586;font-size:12px;margin-top:18px}mark{background:#ffdf8a;color:inherit;border-radius:2px}
+:focus-visible{outline:3px solid #f1b63c;outline-offset:2px}[hidden]{display:none!important}
+</style></head>
+<body><header><div class="wrap"><h1>ПромБез · Шпаргалка</h1>
+<div class="search"><input id="query" type="search" placeholder="Слова из вопроса или номер" aria-label="Поиск по вопросам" autocomplete="off" autocapitalize="off" enterkeyhint="search"><button id="clear" type="button" aria-label="Очистить поиск">×</button></div>
+<div class="filters" id="filters" aria-label="Разделы"></div></div></header>
+<main><p id="status" role="status" aria-live="polite">Загрузка базы…</p><div id="results"></div><button id="more" hidden>Показать ещё</button><footer>Ответы из исходной базы PromBez. Актуальность нормативов отдельно не проверена. <span id="offline"></span></footer></main>
+<script src="../questions.js"></script><script>
+'use strict';
+const $=s=>document.querySelector(s);
+const source=Array.isArray(window.QUESTIONS)?window.QUESTIONS:[];
+const norm=s=>String(s??'').toLowerCase().replace(/ё/g,'е').replace(/([aа])(?=\.)/g,'а').replace(/([bб])(?=\.)/g,'б').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const stop=new Set(['в','во','на','и','или','из','по','к','с','со','о','об','от','до','за','при','для','ли','не','что','как','какой','какие','какая','каков','какова','какое','каких','каком','у','а']);
+function tokens(s){return norm(s).split(' ').filter(Boolean)}
+function stem(s){if(s.length<5)return s;return s.replace(/(?:иями|ями|ами|ого|ему|ому|ыми|ими|ение|ения|ению|ений|ений|ации|ация|ацию|ацией|ости|остью|ость|ая|яя|ое|ее|ые|ие|ий|ый|ой|ую|юю|ам|ям|ах|ях|ов|ев|ей|ом|ем|ия|ие|ию|а|я|ы|и|у|ю|е|о)$/u,'')}
+function distance(a,b){if(Math.abs(a.length-b.length)>1)return 2;if(a===b)return 0;let i=0,j=0,d=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}if(++d>1)return d;if(a.length>b.length)i++;else if(b.length>a.length)j++;else{i++;j++}}return d+(i<a.length||j<b.length?1:0)}
+function matchWord(t,w){if(w===t)return 9;if(w.startsWith(t))return 7;let a=stem(t),b=stem(w);if(a.length>=3&&a===b)return 6;if(t.length>=5&&w.length>=4&&distance(t,w)<=1)return 3;if(t.length>=6&&a.length>=4&&b.length>=4&&distance(a,b)<=1)return 2;return 0}
+const data=source.filter(q=>Array.isArray(q.correct)&&q.correct.length&&q.correct.every(i=>typeof q.options?.[i]==='string')).map(q=>({...q,search:norm(q.question),words:tokens(q.question),answers:q.correct.map(i=>q.options[i])}));
+const cats=['Все',...new Set(data.map(q=>q.category))];
+let cat='Все',hits=[],limit=30,lastQuery='';
+function search(raw,category='Все'){
+ const n=norm(raw);if(!n)return [];
+ const all=tokens(raw),key=all.filter(t=>!stop.has(t)),ts=key.length?key:all;
+ const number=/^\d+$/.test(raw.trim()), idLike=/^[аaбb]\s*\.\s*\d+(?:\s*\.\s*\d+)?\s*[-–—]\s*\d+$/i.test(raw.trim());
+ return data.filter(q=>category==='Все'||q.category===category).map(q=>{
+  const id=norm(q.id),num=q.id.split('-').pop();
+  if(number)return {q,score:num===n?100:0};
+  if(idLike)return {q,score:id===n?100:0};
+  let score=q.search.includes(n)?80:0;
+  for(const t of ts){let best=0;for(const w of q.words){best=Math.max(best,matchWord(t,w));if(best===9)break}if(!best)return {q,score:0};score+=best}
+  return {q,score};
+ }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).map(x=>x.q);
+}
+function node(tag,cls,value){const el=document.createElement(tag);if(cls)el.className=cls;if(value!==undefined)el.textContent=value;return el}
+function highlight(el,str,raw){const words=tokens(raw).filter(t=>t.length>=2&&!stop.has(t));if(!words.length){el.textContent=str;return}const rx=new RegExp(words.sort((a,b)=>b.length-a.length).map(t=>t.replace(/е/g,'[её]')).join('|'),'giu');let end=0;for(const m of str.matchAll(rx)){el.append(document.createTextNode(str.slice(end,m.index)),node('mark','',m[0]));end=m.index+m[0].length}el.append(document.createTextNode(str.slice(end)))}
+function render(reset=true){
+ const raw=$('#query').value.trim();if(reset){limit=30;lastQuery=raw;hits=search(raw,cat);$('#results').replaceChildren();window.scrollTo(0,0)}
+ const status=$('#status'),list=$('#results');
+ if(!data.length){status.textContent='Не удалось загрузить базу. Проверьте соединение и обновите страницу.';$('#more').hidden=true;return}
+ if(!raw){status.textContent='В базе '+data.length+' вопросов. Введите 2–3 ключевых слова или номер.';$('#more').hidden=true;return}
+ if(!hits.length){status.textContent='Ничего не найдено. Попробуйте сократить запрос или выбрать «Все».';$('#more').hidden=true;return}
+ const frag=document.createDocumentFragment();
+ for(const q of hits.slice(list.children.length,limit)){const card=node('article');card.append(node('div','meta',q.id+' · стр. '+q.page));const p=node('p','question');highlight(p,q.question.replace(/\s*Выберите (?:правильный вариант ответа|\d+ вариант[аов]* ответа|все правильные варианты ответа)\.?$/i,''),raw);card.append(p);for(const a of q.answers)card.append(node('div','answer',a));frag.append(card)}
+ list.append(frag);status.textContent='Найдено: '+hits.length+(hits.length>limit?' · показано '+limit:'');$('#more').hidden=hits.length<=limit;
+}
+for(const c of cats){const b=node('button','',c);b.type='button';b.setAttribute('aria-pressed',String(c===cat));b.onclick=()=>{cat=c;for(const x of $('#filters').children)x.setAttribute('aria-pressed',String(x===b));render()};$('#filters').append(b)}
+$('#query').addEventListener('input',()=>render());$('#clear').onclick=()=>{$('#query').value='';render();$('#query').focus()};$('#more').onclick=()=>{limit+=30;render(false)};
+render();
+if('serviceWorker'in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('#offline').textContent='База сохранена для офлайн-доступа.'}).catch(()=>{$('#offline').textContent='Офлайн-кэш не подтверждён.'})}
+</script></body></html>
